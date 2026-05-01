@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Prompt-driven models
+// ─────────────────────────────────────────────
+
+model PromptVersion {
+  id            String   @id @default(cuid())
+  type          String   // persona | extraction | evaluation
+  version       Int
+  content       String
+  variables     String?  // JSON: Record<string, string>
+  parentId      String?
+  status        String   @default("draft") // draft | active | archived
+  createdBy     String   @default("human") // human | evolution_engine
+  changeSummary String?
+  triggerFeedbackIds String? // JSON: string[]
+  createdAt     DateTime @default(now())
+
+  parent   PromptVersion?  @relation("VersionChain", fields: [parentId], references: [id])
+  children PromptVersion[] @relation("VersionChain")
+
+  setsAsPersona    PromptSet[] @relation("SetPersona")
+  setsAsExtraction PromptSet[] @relation("SetExtraction")
+  setsAsEvaluation PromptSet[] @relation("SetEvaluation")
+  evolutionDrafts  EvolutionDraft[]
+}
+
+model PromptSet {
+  id                  String   @id @default(cuid())
+  name                String
+  personaVersionId    String
+  extractionVersionId String
+  evaluationVersionId String
+  isCurrent           Boolean  @default(false)
+  activatedAt         DateTime?
+  createdAt           DateTime @default(now())
+
+  personaVersion    PromptVersion @relation("SetPersona",    fields: [personaVersionId],    references: [id])
+  extractionVersion PromptVersion @relation("SetExtraction", fields: [extractionVersionId], references: [id])
+  evaluationVersion PromptVersion @relation("SetEvaluation", fields: [evaluationVersionId], references: [id])
+
+  candidates Candidate[]
+}
+
+model EvolutionDraft {
+  id                 String   @id @default(cuid())
+  status             String   @default("pending") // pending | approved | rejected
+  proposedChanges    String   // JSON: string[]
+  reasoning          String
+  newPersonaDraft    String
+  newExtractionDraft String?
+  newEvaluationDraft String?
+  baseVersionId      String
+  feedbackIds        String   // JSON: string[]
+  createdAt          DateTime @default(now())
+  reviewedAt         DateTime?
+  reviewNote         String?
+
+  baseVersion PromptVersion @relation(fields: [baseVersionId], references: [id])
+}
+
+model PromptFeedback {
+  id          String   @id @default(cuid())
+  candidateId String
+  verdict     String   // good | bad | unsure
+  comment     String?
+  promptSetId String?
+  usedForEvolution Boolean @default(false)
+  createdAt   DateTime @default(now())
+
+  candidate Candidate @relation(fields: [candidateId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// Existing models (extended)
+// ─────────────────────────────────────────────
+
+model Candidate {
+  id           String   @id @default(cuid())
+  handle       String   @unique
+  displayName  String
+  bio          String?
+  profileUrl   String?
+  avatarUrl    String?
+  location     String?
+  source       String
+  score        Float    @default(0)
+  reviewStatus String   @default("pending")
+  firstSeenAt  DateTime @default(now())
+  lastSeenAt   DateTime @updatedAt
+
+  // Prompt-driven evaluation fields
+  promptSetId          String?
+  entrepreneurScore    Int?
+  executionScore       Int?
+  marketScore          Int?
+  evaluationEvidence   String? // JSON: string[]
+  evaluationRedFlags   String? // JSON: string[]
+  extractionSignals    String? // JSON: string[]
+  extractionConfidence Float?
+
+  features        CandidateFeature[]
+  reviews         Review[]
+  rawProfiles     RawProfile[]
+  strategyHits    StrategyHit[]
+  promptFeedbacks PromptFeedback[]
+  promptSet       PromptSet? @relation(fields: [promptSetId], references: [id])
+}
+
+model RawProfile {
+  id          String    @id @default(cuid())
+  source      String
+  externalId  String
+  rawJson     String
+  fetchedAt   DateTime  @default(now())
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id])
+
+  @@unique([source, externalId])
+}
+
+model CandidateFeature {
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  key         String
+  value       String
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([candidateId, key])
+}
+
+model Review {
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  rating      String
+  note        String?
+  reviewedAt  DateTime  @default(now())
+}
+
+model SearchStrategy {
+  id             String   @id @default(cuid())
+  name           String
+  source         String
+  keywords       String
+  bioMustContain String?
+  bioExclude     String?
+  targetMarkets  String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  hits StrategyHit[]
+}
+
+model StrategyHit {
+  id          String         @id @default(cuid())
+  strategyId  String
+  strategy    SearchStrategy @relation(fields: [strategyId], references: [id])
+  candidateId String
+  candidate   Candidate      @relation(fields: [candidateId], references: [id])
+  hitAt       DateTime       @default(now())
+}
+
+model CollectionRun {
+  id           String    @id @default(cuid())
+  source       String
+  strategyId   String?
+  fetchedCount Int       @default(0)
+  newCount     Int       @default(0)
+  errorCount   Int       @default(0)
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  status       String    @default("running")
+}
+
+model ScoreWeight {
+  id        String   @id @default(cuid())
+  feature   String   @unique
+  weight    Float
+  updatedAt DateTime @updatedAt
+}
